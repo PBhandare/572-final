@@ -1,26 +1,129 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
-    <script src="lib/d3.v7.js"></script>
-    <style>
-        body {
-            margin: 0;
-            height: 100vh;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .green-box {
-            width: 100px;
-            height: 100px;
-            background-color: green;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive Raster Contaminant Simulator</title>
+<script src="lib/d3.v7.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: #131318; color: #e6e6ec; overflow: hidden; height: 100vh; }
+  .app { display: grid; grid-template-columns: 280px 1fr 380px; height: 100vh; gap: 10px; padding: 10px; }
+  .panel { background: #1d1d26; border: 1px solid #2a2a35; border-radius: 8px; padding: 14px; overflow: auto; }
+  .panel h3 { margin: 0 0 8px; font-size: 11px; color: #7ab6ff; text-transform: uppercase; letter-spacing: 1.2px; font-weight: 600; }
+  .panel h3:not(:first-child) { margin-top: 14px; }
+  .sim-wrap { display: flex; align-items: center; justify-content: center; position: relative; }
+  .sim-stack { position: relative; width: 500px; height: 500px; box-shadow: 0 0 0 1px #2a2a35, 0 6px 30px rgba(0,0,0,0.4); border-radius: 4px; overflow: hidden; }
+  #raster, #overlay { position: absolute; top: 0; left: 0; width: 500px; height: 500px; }
+  .row { margin-bottom: 8px; font-size: 12px; }
+  label { display: block; margin-bottom: 3px; color: #9ca0b4; font-size: 11px; }
+  input[type=number], select { width: 100%; padding: 5px 7px; background: #14141b; color: #e6e6ec; border: 1px solid #34344a; border-radius: 4px; font-size: 12px; }
+  input[type=number]:disabled, select:disabled { opacity: 0.5; }
+  button { padding: 7px 13px; margin-right: 4px; background: #2d7a4b; color: white; border: 0; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  button:hover:not(:disabled) { filter: brightness(1.15); }
+  button:disabled { background: #3a3a48; cursor: not-allowed; color: #777; }
+  button.pause { background: #b07028; }
+  button.restart { background: #a83a3a; }
+  .tooltip { position: fixed; pointer-events: none; background: rgba(0,0,0,0.92); color: #fff; padding: 7px 9px; border-radius: 4px; font-size: 11px; line-height: 1.4; display: none; z-index: 100; border: 1px solid #444; white-space: nowrap; }
+  rect.fish { cursor: pointer; transition: stroke-width 0.08s; }
+  rect.fish:hover { stroke: #fff !important; stroke-width: 2.5 !important; }
+  rect.house { cursor: pointer; }
+  rect.house:hover { stroke: #fff !important; stroke-width: 1.5 !important; }
+  #bgcatch { cursor: crosshair; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 10px; color: #aab; margin: 4px 0; }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .legend i { width: 11px; height: 11px; display: inline-block; border-radius: 2px; }
+  .chart { width: 100%; display: block; background: #14141b; border-radius: 4px; }
+  .meta { font-size: 12px; line-height: 1.6; color: #ccc; }
+  .meta b { color: #fff; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 700; margin-right: 4px; }
+  .tval { color: #7ab6ff; font-weight: 600; }
+  hr { border: 0; border-top: 1px solid #2a2a35; margin: 10px 0; }
+</style>
 </head>
 <body>
-    <div class="green-box"></div>
+<div class="app">
+  <div class="panel" id="left">
+    <h3>Initial parameters</h3>
+    <div class="row"><label>Total contaminant</label><input type="number" id="param-plume" value="2000" step="100" min="0"></div>
+    <div class="row"><label>Plankton (T1) population</label><input type="number" id="param-pop1" value="500" min="0"></div>
+    <div class="row"><label>Plankton (T1) avg age</label><input type="number" id="param-age1" value="2" min="0" step="0.5"></div>
+    <div class="row"><label>Sardine (T2) population</label><input type="number" id="param-pop2" value="200" min="0"></div>
+    <div class="row"><label>Sardine (T2) avg age</label><input type="number" id="param-age2" value="3" min="0" step="0.5"></div>
+    <div class="row"><label>Tuna (T3) population</label><input type="number" id="param-pop3" value="60" min="0"></div>
+    <div class="row"><label>Tuna (T3) avg age</label><input type="number" id="param-age3" value="4" min="0" step="0.5"></div>
+    <div class="row"><label>Housing unit population (default)</label><input type="number" id="param-housing" value="20" min="0"></div>
+    <div class="row"><label>Fish consumption rate (per person)</label><input type="number" id="param-fishcons" value="1" min="0" step="0.1"></div>
+
+    <h3>Controls</h3>
+    <div class="row">
+      <label>Time speed</label>
+      <select id="speed">
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1x</option>
+        <option value="2">2x</option>
+        <option value="5">5x</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="play">Play</button>
+      <button id="pause" class="pause" disabled>Pause</button>
+      <button id="restart" class="restart">Restart</button>
+    </div>
+    <div class="row" style="color:#9ca0b4; font-size:11px;">Sim time: <span class="tval" id="t">0.00</span></div>
+
+    <h3>Legend</h3>
+    <div class="legend">
+      <span><i style="background:#3b6e22"></i>Land</span>
+      <span><i style="background:#1a4070"></i>Water</span>
+      <span><i style="background:#ee5544"></i>Contaminant</span>
+    </div>
+    <div class="legend">
+      <span><i style="background:#ffee55"></i>T1 Plankton</span>
+      <span><i style="background:#ffaa33"></i>T2 Sardine</span>
+      <span><i style="background:#ff3333"></i>T3 Tuna</span>
+    </div>
+    <div class="legend">
+      <span><i style="background:#8a6e4c"></i>Housing</span>
+    </div>
+  </div>
+
+  <div class="sim-wrap">
+    <div class="sim-stack">
+      <canvas id="raster" width="500" height="500"></canvas>
+      <svg id="overlay" viewBox="0 0 500 500" preserveAspectRatio="none"></svg>
+    </div>
+  </div>
+
+  <div class="panel" id="right">
+    <h3>Selection</h3>
+    <div id="selection-info" class="meta">Click any fish cluster, housing unit, or water cell to inspect.</div>
+
+    <h3>Contaminant level</h3>
+    <svg id="chart-conc" class="chart" viewBox="0 0 360 110" preserveAspectRatio="none"></svg>
+
+    <h3>SIR-style compartments</h3>
+    <svg id="chart-sir" class="chart" viewBox="0 0 360 150" preserveAspectRatio="none"></svg>
+    <div class="legend">
+      <span><i style="background:#4dc88a"></i>Low load</span>
+      <span><i style="background:#f5c33a"></i>High load</span>
+      <span><i style="background:#cc4444"></i>Eliminated</span>
+    </div>
+    <div id="fish-consumed-block" style="display:none">
+      <h3>Fish consumed (cumulative)</h3>
+      <svg id="chart-fish" class="chart" viewBox="0 0 360 110" preserveAspectRatio="none"></svg>
+    </div>
+    <hr>
+    <div style="font-size:10.5px; color:#888; line-height:1.5">
+      <b>Low load</b>: contaminant &lt; threshold A — early exposure, highly susceptible.<br>
+      <b>High load</b>: between A and B — uptake exceeds excretion, peak accumulation.<br>
+      <b>Eliminated</b>: &gt; B or removed by predation / system exit.
+    </div>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script src="js/main.js"></script>
 </body>
 </html>
